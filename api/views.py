@@ -130,6 +130,19 @@ def telegram_auth_view(request):
         if not user.is_staff:
             user.is_staff = True
             user.save()
+        # Admin is automatically a verified seller
+        seller, _ = SellerProfile.objects.get_or_create(
+            user=user,
+            defaults={
+                'business_name': f"{user.username}'s Store",
+                'phone_number': getattr(profile, 'phone_number', '') or '+251900000000',
+                'address': 'Addis Ababa',
+                'status': 'VERIFIED'
+            }
+        )
+        if seller.status != 'VERIFIED':
+            seller.status = 'VERIFIED'
+            seller.save()
 
     login(request, user)
     wallet = WalletService.get_or_create_wallet(user)
@@ -408,25 +421,32 @@ class ProductViewSet(viewsets.ModelViewSet):
         if not user.is_authenticated:
             raise permissions.exceptions.NotAuthenticated("Authentication required to create products.")
 
-        if not hasattr(user, 'seller_profile'):
+        if is_user_admin(user):
             seller, _ = SellerProfile.objects.get_or_create(
                 user=user,
                 defaults={
                     'business_name': f"{user.username}'s Store",
                     'phone_number': getattr(getattr(user, 'profile', None), 'phone_number', '') or '+251900000000',
                     'address': 'Addis Ababa',
-                    'status': 'PENDING'
+                    'status': 'VERIFIED'
                 }
             )
+            if seller.status != 'VERIFIED':
+                seller.status = 'VERIFIED'
+                seller.save()
+            approval_status = 'APPROVED'
         else:
+            if not hasattr(user, 'seller_profile'):
+                raise permissions.exceptions.PermissionDenied("You must be an approved seller or admin to create products.")
             seller = user.seller_profile
+            approval_status = 'PENDING'
 
-        product = serializer.save(seller=seller, approval_status='PENDING')
+        product = serializer.save(seller=seller, approval_status=approval_status)
 
         NotificationService.send_notification(
             user=user,
-            title="📦 Product Submitted for Approval",
-            message=f"Product '{product.title}' has been submitted for Admin verification.",
+            title="📦 Product Listed" if approval_status == 'APPROVED' else "📦 Product Submitted for Approval",
+            message=f"Product '{product.title}' has been successfully created and approved." if approval_status == 'APPROVED' else f"Product '{product.title}' has been submitted for Admin verification.",
             event_type='SYSTEM'
         )
 
@@ -523,13 +543,25 @@ class UserProfileViewSet(viewsets.ModelViewSet):
 
         # Elevate to ADMIN if in TELEGRAM_ADMIN_IDS
         admin_ids = [str(aid).strip() for aid in getattr(settings, 'TELEGRAM_ADMIN_IDS', [])]
-        if profile.telegram_id and str(profile.telegram_id).strip() in admin_ids:
+        if (profile.telegram_id and str(profile.telegram_id).strip() in admin_ids) or profile.role == 'ADMIN':
             if profile.role != 'ADMIN':
                 profile.role = 'ADMIN'
                 profile.save()
             if not user.is_staff:
                 user.is_staff = True
                 user.save()
+            seller, _ = SellerProfile.objects.get_or_create(
+                user=user,
+                defaults={
+                    'business_name': f"{user.username}'s Store",
+                    'phone_number': getattr(profile, 'phone_number', '') or '+251900000000',
+                    'address': 'Addis Ababa',
+                    'status': 'VERIFIED'
+                }
+            )
+            if seller.status != 'VERIFIED':
+                seller.status = 'VERIFIED'
+                seller.save()
 
         if request.method == 'PATCH':
             first_name = request.data.get('first_name', request.data.get('firstName'))
@@ -867,21 +899,38 @@ class GameViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         user = self.request.user
-        seller = getattr(user, 'seller_profile', None)
-        if not seller and user.is_authenticated:
+        if not user.is_authenticated:
+            raise permissions.exceptions.NotAuthenticated("Authentication required to create competitions.")
+
+        if is_user_admin(user):
             seller, _ = SellerProfile.objects.get_or_create(
                 user=user,
                 defaults={
                     'business_name': f"{user.username}'s Store",
                     'phone_number': getattr(getattr(user, 'profile', None), 'phone_number', '') or '+251900000000',
                     'address': 'Addis Ababa',
-                    'status': 'PENDING'
+                    'status': 'VERIFIED'
                 }
             )
+            if seller.status != 'VERIFIED':
+                seller.status = 'VERIFIED'
+                seller.save()
+            game_status = 'ACTIVE'
+        else:
+            seller = getattr(user, 'seller_profile', None)
+            if not seller or seller.status != 'VERIFIED':
+                raise permissions.exceptions.PermissionDenied("Only verified sellers or admins can create competitions.")
+            game_status = 'PENDING_APPROVAL'
+
         prod = serializer.validated_data.get('product')
         if prod and not is_user_admin(user) and seller and prod.seller != seller:
             raise permissions.exceptions.PermissionDenied("You can only create competitions for products in your own inventory.")
-        serializer.save(seller=seller, status='PENDING_APPROVAL')
+
+        if is_user_admin(user) and prod and prod.approval_status != 'APPROVED':
+            prod.approval_status = 'APPROVED'
+            prod.save()
+
+        serializer.save(seller=seller, status=game_status)
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def seller_games(self, request):
@@ -1343,12 +1392,12 @@ class UserAdminViewSet(viewsets.ViewSet):
         pending_reports = Report.objects.filter(status='PENDING').count()
 
         game_type_rows = Game.objects.values('game_type').annotate(
-            games=Count('id'), participants=Count('participants')
+            participants=Count('participants'), games=Count('id')
         ).order_by('-participants', '-games')[:8]
         product_rows = Product.objects.filter(games__isnull=False).values(
             'id', 'title', 'category'
         ).annotate(
-            games=Count('games', distinct=True), participants=Count('games__participants')
+            participants=Count('games__participants'), games=Count('games', distinct=True)
         ).order_by('-participants', '-games')[:8]
 
         daily_participants = []
