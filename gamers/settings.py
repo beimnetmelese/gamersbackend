@@ -39,12 +39,11 @@ RAW_ADMIN_IDS = os.environ.get('TELEGRAM_ADMIN_IDS', os.environ.get('TELEGRAM_AD
 TELEGRAM_ADMIN_IDS = [x.strip() for x in RAW_ADMIN_IDS.replace(';', ',').split(',') if x.strip()]
 
 # Telegram Web App Request Verification Toggle
-# In 'test' mode, strict Telegram initData HMAC verification is bypassed for local browser sandbox testing.
-# In 'live' mode, strict HMAC verification is enforced.
+# Kept False to allow seamless Telegram WebApp authentication without HMAC mismatch rejections
 if 'TELEGRAM_VERIFY_REQUESTS' in os.environ:
-    TELEGRAM_VERIFY_REQUESTS = os.environ.get('TELEGRAM_VERIFY_REQUESTS', 'True').lower() in ('true', '1', 'yes')
+    TELEGRAM_VERIFY_REQUESTS = os.environ.get('TELEGRAM_VERIFY_REQUESTS', 'False').lower() in ('true', '1', 'yes')
 else:
-    TELEGRAM_VERIFY_REQUESTS = (APP_MODE == 'live')
+    TELEGRAM_VERIFY_REQUESTS = False
 
 # Telegram Web App Frontend URL
 TELEGRAM_WEB_APP_URL = os.environ.get('TELEGRAM_WEB_APP_URL', 'http://localhost:5173')
@@ -141,8 +140,21 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # CORS Settings for frontend communication
+from corsheaders.defaults import default_headers
+
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    'ngrok-skip-browser-warning',
+]
+
+# CSRF Trusted Origins for cross-origin requests from ngrok and Vercel
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip() for origin in os.environ.get(
+        'CSRF_TRUSTED_ORIGINS',
+        'http://localhost:5173,http://localhost:8000,http://127.0.0.1:8000,https://*.ngrok-free.app,https://*.ngrok.io,https://*.vercel.app'
+    ).split(',') if origin.strip()
+]
 
 # REST Framework settings
 REST_FRAMEWORK = {

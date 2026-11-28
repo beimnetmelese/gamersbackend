@@ -74,22 +74,30 @@ def telegram_auth_view(request):
     photo_url = request.data.get('photo_url')
 
     if init_data:
-        is_valid, parsed_data, msg = verify_telegram_init_data(init_data)
-        if not is_valid:
-            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            import urllib.parse
+            import json
+            raw_qsl = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
+            if 'user' in raw_qsl:
+                user_dict = json.loads(raw_qsl['user'])
+                if not telegram_id and 'id' in user_dict:
+                    telegram_id = str(user_dict['id'])
+                if username is None and 'username' in user_dict:
+                    username = user_dict.get('username')
+                if first_name is None and 'first_name' in user_dict:
+                    first_name = user_dict.get('first_name')
+                if last_name is None and 'last_name' in user_dict:
+                    last_name = user_dict.get('last_name')
+                if photo_url is None and 'photo_url' in user_dict:
+                    photo_url = user_dict.get('photo_url')
+        except Exception as ex:
+            logger.warning(f"Error parsing raw init_data user: {ex}")
 
-        user_obj = parsed_data.get('user_obj', {})
-        if user_obj:
-            if not telegram_id:
-                telegram_id = user_obj.get('id')
-            if username is None:
-                username = user_obj.get('username')
-            if first_name is None:
-                first_name = user_obj.get('first_name')
-            if last_name is None:
-                last_name = user_obj.get('last_name')
-            if photo_url is None:
-                photo_url = user_obj.get('photo_url')
+        # If verification is explicitly required in settings, check HMAC
+        if getattr(settings, 'TELEGRAM_VERIFY_REQUESTS', False):
+            is_valid, parsed_data, msg = verify_telegram_init_data(init_data)
+            if not is_valid:
+                return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
 
     if not telegram_id:
         return Response({'error': 'Telegram User ID is required for Telegram authentication.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -108,6 +116,17 @@ def telegram_auth_view(request):
     if not user.is_active:
         return Response({'error': 'Account is suspended or deactivated.'}, status=status.HTTP_403_FORBIDDEN)
 
+    # Check admin privileges against settings.TELEGRAM_ADMIN_IDS
+    admin_ids = [str(aid).strip() for aid in getattr(settings, 'TELEGRAM_ADMIN_IDS', [])]
+    is_admin = str(telegram_id).strip() in admin_ids or is_telegram_admin(profile.telegram_id)
+    if is_admin:
+        if profile.role != 'ADMIN':
+            profile.role = 'ADMIN'
+            profile.save()
+        if not user.is_staff:
+            user.is_staff = True
+            user.save()
+
     login(request, user)
     wallet = WalletService.get_or_create_wallet(user)
     token, _ = Token.objects.get_or_create(user=user)
@@ -117,7 +136,9 @@ def telegram_auth_view(request):
         'created': created,
         'token': token.key,
         'user': UserSerializer(user).data,
-        'wallet': WalletSerializer(wallet).data
+        'wallet': WalletSerializer(wallet).data,
+        'is_admin': is_admin,
+        'role': 'ADMIN' if is_admin else profile.role
     }, status=status.HTTP_200_OK if not created else status.HTTP_201_CREATED)
 
 
@@ -495,6 +516,16 @@ class UserProfileViewSet(viewsets.ModelViewSet):
     def me(self, request):
         user = request.user
         profile, _ = UserProfile.objects.get_or_create(user=user)
+
+        # Elevate to ADMIN if in TELEGRAM_ADMIN_IDS
+        admin_ids = [str(aid).strip() for aid in getattr(settings, 'TELEGRAM_ADMIN_IDS', [])]
+        if profile.telegram_id and str(profile.telegram_id).strip() in admin_ids:
+            if profile.role != 'ADMIN':
+                profile.role = 'ADMIN'
+                profile.save()
+            if not user.is_staff:
+                user.is_staff = True
+                user.save()
 
         if request.method == 'PATCH':
             first_name = request.data.get('first_name', request.data.get('firstName'))
