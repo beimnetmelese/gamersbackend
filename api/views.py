@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -6,6 +7,7 @@ from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
+from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -13,6 +15,8 @@ from django.db.models import Sum, Count, Avg, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+
+logger = logging.getLogger(__name__)
 
 from .models import (
     Category, UserProfile, SellerProfile, Product, Game, GameParticipant,
@@ -25,7 +29,7 @@ from .serializers import (
     ProductSerializer, GameSerializer, GameParticipantSerializer, GameResultSerializer,
     FavoriteSerializer, WalletSerializer, WalletTransactionSerializer,
     PaymentSubmissionSerializer, WithdrawalRequestSerializer, ProductDeliverySerializer,
-    NotificationSerializer, AuditLogSerializer,
+    NotificationSerializer,
     SellerRatingSerializer, ReportSerializer, PlatformSettingSerializer
 )
 from .services import (
@@ -930,7 +934,7 @@ class GameViewSet(viewsets.ModelViewSet):
         timer_delta = request.data.get('timer_delta_ms')
 
         with transaction.atomic():
-            wallet = Wallet.objects.select_for_update().get(user=user)
+            Wallet.objects.select_for_update().get(user=user)
 
             if sel_box is not None and GameParticipant.objects.filter(game=game, selected_box=sel_box).exists():
                 return Response({'error': f'Box #{sel_box} is already taken by another player!'}, status=status.HTTP_400_BAD_REQUEST)
