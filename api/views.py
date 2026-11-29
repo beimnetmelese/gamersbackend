@@ -824,8 +824,32 @@ class PaymentSubmissionViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         if is_user_admin(user):
-            return PaymentSubmission.objects.all().order_by('-submitted_at')
-        return PaymentSubmission.objects.filter(user=user).order_by('-submitted_at')
+            qs = PaymentSubmission.objects.all().order_by('-submitted_at')
+        else:
+            qs = PaymentSubmission.objects.filter(user=user).order_by('-submitted_at')
+
+        status_param = (self.request.query_params.get('status') or '').strip().upper()
+        if status_param and status_param != 'ALL':
+            if status_param in ('FAILED', 'REJECTED'):
+                qs = qs.filter(status__in=['REJECTED', 'FAILED'])
+            else:
+                qs = qs.filter(status=status_param)
+
+        start_date_str = (self.request.query_params.get('start_date') or '').strip()
+        if start_date_str:
+            d = parse_date(start_date_str)
+            if d:
+                dt = timezone.make_aware(datetime.combine(d, datetime.min.time()))
+                qs = qs.filter(submitted_at__gte=dt)
+
+        end_date_str = (self.request.query_params.get('end_date') or '').strip()
+        if end_date_str:
+            d = parse_date(end_date_str)
+            if d:
+                dt = timezone.make_aware(datetime.combine(d + timedelta(days=1), datetime.min.time()))
+                qs = qs.filter(submitted_at__lt=dt)
+
+        return qs
 
     def create(self, request, *args, **kwargs):
         user = request.user
@@ -933,8 +957,32 @@ class WithdrawalRequestViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         if is_user_admin(user):
-            return WithdrawalRequest.objects.all().order_by('-submitted_at')
-        return WithdrawalRequest.objects.filter(user=user).order_by('-submitted_at')
+            qs = WithdrawalRequest.objects.all().order_by('-submitted_at')
+        else:
+            qs = WithdrawalRequest.objects.filter(user=user).order_by('-submitted_at')
+
+        status_param = (self.request.query_params.get('status') or '').strip().upper()
+        if status_param and status_param != 'ALL':
+            if status_param in ('FAILED', 'REJECTED'):
+                qs = qs.filter(status__in=['REJECTED', 'CANCELLED', 'FAILED'])
+            else:
+                qs = qs.filter(status=status_param)
+
+        start_date_str = (self.request.query_params.get('start_date') or '').strip()
+        if start_date_str:
+            d = parse_date(start_date_str)
+            if d:
+                dt = timezone.make_aware(datetime.combine(d, datetime.min.time()))
+                qs = qs.filter(submitted_at__gte=dt)
+
+        end_date_str = (self.request.query_params.get('end_date') or '').strip()
+        if end_date_str:
+            d = parse_date(end_date_str)
+            if d:
+                dt = timezone.make_aware(datetime.combine(d + timedelta(days=1), datetime.min.time()))
+                qs = qs.filter(submitted_at__lt=dt)
+
+        return qs
 
     def create(self, request, *args, **kwargs):
         user = request.user
