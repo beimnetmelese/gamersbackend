@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 from .models import (
     Category, UserProfile, SellerProfile, Product, Game, GameParticipant,
     GameResult, Favorite, Wallet, WalletTransaction, PaymentSubmission,
-    WithdrawalRequest, ProductDelivery, Notification, AuditLog,
-    SellerRating, Report, PlatformSetting
+    PaymentVerificationLog, WithdrawalRequest, ProductDelivery, Notification, AuditLog,
+    SellerRating, Report, PlatformSetting, PlatformExpense
 )
 from .serializers import (
     CategorySerializer, UserSerializer, UserProfileSerializer, SellerProfileSerializer,
@@ -30,7 +30,7 @@ from .serializers import (
     FavoriteSerializer, WalletSerializer, WalletTransactionSerializer,
     PaymentSubmissionSerializer, WithdrawalRequestSerializer, ProductDeliverySerializer,
     NotificationSerializer,
-    SellerRatingSerializer, ReportSerializer, PlatformSettingSerializer
+    SellerRatingSerializer, ReportSerializer, PlatformSettingSerializer, PlatformExpenseSerializer
 )
 from .services import (
     WalletService, PaymentService, WithdrawalService,
@@ -1010,9 +1010,12 @@ class GameViewSet(viewsets.ModelViewSet):
                 timer_delta_ms=timer_delta
             )
 
+        user_wallet = Wallet.objects.filter(user=user).first()
         return Response({
             'message': 'Successfully joined game!',
-            'participant': GameParticipantSerializer(participant).data
+            'participant': GameParticipantSerializer(participant).data,
+            'remaining_balance': float(user_wallet.available_balance) if user_wallet else 0.0,
+            'wallet': WalletSerializer(user_wallet).data if user_wallet else None
         }, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
@@ -1289,10 +1292,25 @@ class UserAdminViewSet(viewsets.ViewSet):
             return Response({'error': 'Admin access required.'}, status=status.HTTP_403_FORBIDDEN)
 
         now = timezone.now()
-        requested_start = parse_date(request.query_params.get('start_date', ''))
-        requested_end = parse_date(request.query_params.get('end_date', ''))
-        period_start_date = requested_start or (now - timedelta(days=29)).date()
-        period_end_date = requested_end or now.date()
+        period = (request.query_params.get('period') or '').strip().lower()
+        if period in ('1d', 'today'):
+            period_start_date = now.date()
+            period_end_date = now.date()
+        elif period in ('1w', '7d'):
+            period_start_date = (now - timedelta(days=6)).date()
+            period_end_date = now.date()
+        elif period in ('1m', '30d'):
+            period_start_date = (now - timedelta(days=29)).date()
+            period_end_date = now.date()
+        elif period in ('1y', '365d'):
+            period_start_date = (now - timedelta(days=364)).date()
+            period_end_date = now.date()
+        else:
+            requested_start = parse_date(request.query_params.get('start_date', ''))
+            requested_end = parse_date(request.query_params.get('end_date', ''))
+            period_start_date = requested_start or (now - timedelta(days=29)).date()
+            period_end_date = requested_end or now.date()
+
         if period_end_date < period_start_date:
             return Response({'error': 'end_date must be on or after start_date.'}, status=status.HTTP_400_BAD_REQUEST)
         period_start = timezone.make_aware(datetime.combine(period_start_date, datetime.min.time()))
@@ -1318,6 +1336,15 @@ class UserAdminViewSet(viewsets.ViewSet):
             Q(last_login__gte=retention_start) | Q(date_joined__gte=retention_start),
             is_active=True
         ).distinct().count()
+
+        # Dynamic active users and game players for the chosen period
+        period_user_ids = set(User.objects.filter(is_active=True, last_login__gte=period_start, last_login__lt=period_end).values_list('id', flat=True))
+        period_user_ids.update(User.objects.filter(is_active=True, date_joined__gte=period_start, date_joined__lt=period_end).values_list('id', flat=True))
+        period_user_ids.update(GameParticipant.objects.filter(joined_at__gte=period_start, joined_at__lt=period_end).values_list('user_id', flat=True))
+        period_user_ids.update(PaymentSubmission.objects.filter(submitted_at__gte=period_start, submitted_at__lt=period_end).values_list('user_id', flat=True))
+        daily_active_users = len(period_user_ids)
+        daily_game_players = GameParticipant.objects.filter(joined_at__gte=period_start, joined_at__lt=period_end).values('user_id').distinct().count()
+
         retention_eligible = User.objects.filter(date_joined__lt=retention_start).count()
         retained_users = User.objects.filter(
             date_joined__lt=retention_start,
@@ -1369,14 +1396,24 @@ class UserAdminViewSet(viewsets.ViewSet):
         commission_percent = Decimal(PlatformSetting.get_setting('platform_commission_percent', '10') or '10')
         commission_val = platform_volume * commission_percent / Decimal('100')
         net_commission_val = commission_val - refund_transactions_val
-        total_wallet_balance = Wallet.objects.aggregate(total=Sum('balance'))['total'] or Decimal('0.00')
-        reserved_wallet_balance = Wallet.objects.aggregate(total=Sum('reserved_balance'))['total'] or Decimal('0.00')
+
+        # Accurate user wallet liquidity (excluding dummy seed accounts)
+        real_wallets = Wallet.objects.filter(user__is_active=True).exclude(user__username__in=['seller_tech', 'demo_user'])
+        total_wallet_balance = real_wallets.aggregate(total=Sum('balance'))['total'] or Decimal('0.00')
+        reserved_wallet_balance = real_wallets.aggregate(total=Sum('reserved_balance'))['total'] or Decimal('0.00')
         available_wallet_balance = max(Decimal('0.00'), total_wallet_balance - reserved_wallet_balance)
+
+        # Platform Expenses in this period
+        expenses_qs = PlatformExpense.objects.filter(expense_date__gte=period_start_date, expense_date__lte=period_end_date)
+        total_expenses_val = expenses_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+
         pending_withdrawal_value = period_withdrawals.filter(status='PENDING').aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
         net_cash_flow = total_deposits_val - total_withdrawals_val
         gross_profit = commission_val
-        cash_outflow = total_withdrawals_val + reward_transactions_val + refund_transactions_val
-        net_profit = gross_profit - refund_transactions_val
+        cash_outflow = total_withdrawals_val + reward_transactions_val + refund_transactions_val + total_expenses_val
+        net_profit = gross_profit - refund_transactions_val - total_expenses_val
+        net_revenue_val = max(Decimal('0.00'), platform_volume - total_expenses_val)
+
         approved_deposit_count = period_payments.filter(status='APPROVED').count()
         total_deposit_count = period_payments.count()
         payout_ratio = (total_withdrawals_val / total_deposits_val) * Decimal('100') if total_deposits_val else Decimal('0.00')
@@ -1425,6 +1462,8 @@ class UserAdminViewSet(viewsets.ViewSet):
                 'total': total_users,
                 'active': active_users,
                 'active_30d': active_users_30d,
+                'daily_active_users': daily_active_users,
+                'daily_game_players': daily_game_players,
                 'banned': banned_users,
                 'verified_sellers': verified_sellers,
                 'pending_sellers': pending_sellers,
@@ -1472,6 +1511,8 @@ class UserAdminViewSet(viewsets.ViewSet):
                 'pending_withdrawal_value_etb': float(pending_withdrawal_value),
                 'net_cash_flow_etb': float(net_cash_flow),
                 'gross_profit_etb': float(gross_profit),
+                'total_expenses_etb': float(total_expenses_val),
+                'net_revenue_etb': float(net_revenue_val),
                 'net_profit_etb': float(net_profit),
                 'cash_outflow_etb': float(cash_outflow),
                 'payout_ratio_percent': float(payout_ratio),
@@ -2001,5 +2042,34 @@ class PlatformSettingViewSet(viewsets.ViewSet):
 
         all_settings = PlatformSetting.objects.all()
         return Response({'message': 'Settings updated successfully.', 'settings': PlatformSettingSerializer(all_settings, many=True).data})
+
+
+class PlatformExpenseViewSet(viewsets.ModelViewSet):
+    queryset = PlatformExpense.objects.all().order_by('-expense_date', '-created_at')
+    serializer_class = PlatformExpenseSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        if not is_user_admin(self.request.user):
+            return PlatformExpense.objects.none()
+        qs = PlatformExpense.objects.all().order_by('-expense_date', '-created_at')
+        start_date = parse_date(self.request.query_params.get('start_date', ''))
+        end_date = parse_date(self.request.query_params.get('end_date', ''))
+        if start_date:
+            qs = qs.filter(expense_date__gte=start_date)
+        if end_date:
+            qs = qs.filter(expense_date__lte=end_date)
+        return qs
+
+    def perform_create(self, serializer):
+        if not is_user_admin(self.request.user):
+            raise permissions.exceptions.PermissionDenied("Admin access required to record expenses.")
+        serializer.save(created_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        if not is_user_admin(self.request.user):
+            raise permissions.exceptions.PermissionDenied("Admin access required to delete expenses.")
+        instance.delete()
+
 
 

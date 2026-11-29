@@ -4,7 +4,7 @@ from .models import (
     Category, UserProfile, SellerProfile, Product, Game, GameParticipant,
     GameResult, Favorite, Wallet, WalletTransaction, PaymentSubmission,
     PaymentVerificationLog, WithdrawalRequest, ProductDelivery, Notification, AuditLog,
-    SellerRating, Report, PlatformSetting
+    SellerRating, Report, PlatformSetting, PlatformExpense
 )
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -127,8 +127,13 @@ class GameSerializer(serializers.ModelSerializer):
                 data_copy['product'] = prod_id
             else:
                 req = self.context.get('request')
-                seller = getattr(req.user, 'seller_profile', None) if req and req.user and req.user.is_authenticated else None
+                user = req.user if req and req.user and req.user.is_authenticated else None
+                seller = getattr(user, 'seller_profile', None) if user else None
                 if seller:
+                    is_admin = False
+                    if user.is_superuser or user.is_staff or getattr(getattr(user, 'profile', None), 'role', '') == 'ADMIN':
+                        is_admin = True
+                    appr_status = 'APPROVED' if is_admin else 'PENDING'
                     new_prod = Product.objects.create(
                         seller=seller,
                         title=prod_val.get('title', 'Competition Product'),
@@ -138,7 +143,7 @@ class GameSerializer(serializers.ModelSerializer):
                         condition=prod_val.get('condition', 'NEW'),
                         estimated_value=prod_val.get('estimatedValue') or prod_val.get('estimated_value', 1000),
                         location=prod_val.get('location', 'Addis Ababa'),
-                        approval_status='PENDING'
+                        approval_status=appr_status
                     )
                     data_copy['product'] = new_prod.id
 
@@ -152,9 +157,24 @@ class GameSerializer(serializers.ModelSerializer):
 
 
 class WalletTransactionSerializer(serializers.ModelSerializer):
+    rejection_reason = serializers.SerializerMethodField()
+    withdrawal_status = serializers.SerializerMethodField()
+
     class Meta:
         model = WalletTransaction
         fields = '__all__'
+
+    def get_rejection_reason(self, obj):
+        if obj.related_withdrawal and obj.related_withdrawal.admin_note:
+            return obj.related_withdrawal.admin_note
+        if obj.related_deposit and obj.related_deposit.admin_note:
+            return obj.related_deposit.admin_note
+        return None
+
+    def get_withdrawal_status(self, obj):
+        if obj.related_withdrawal:
+            return obj.related_withdrawal.status
+        return None
 
 
 class WalletSerializer(serializers.ModelSerializer):
@@ -253,4 +273,14 @@ class PlatformSettingSerializer(serializers.ModelSerializer):
         model = PlatformSetting
         fields = '__all__'
         read_only_fields = ['updated_at']
+
+
+class PlatformExpenseSerializer(serializers.ModelSerializer):
+    created_by_username = serializers.CharField(source='created_by.username', read_only=True)
+
+    class Meta:
+        model = PlatformExpense
+        fields = '__all__'
+        read_only_fields = ['created_by', 'created_at']
+
 

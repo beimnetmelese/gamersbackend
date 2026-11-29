@@ -399,7 +399,10 @@ class WithdrawalService:
             wallet.save()
 
             # Update corresponding pending transaction
-            WalletTransaction.objects.filter(related_withdrawal=withdrawal).update(status='COMPLETED')
+            WalletTransaction.objects.filter(related_withdrawal=withdrawal).update(
+                status='COMPLETED',
+                note=f"Approved Withdrawal to {withdrawal.withdrawal_method} ({withdrawal.account_number})"
+            )
 
             NotificationService.send_notification(
                 user=withdrawal.user,
@@ -442,7 +445,7 @@ class WithdrawalService:
 
             WalletTransaction.objects.filter(related_withdrawal=withdrawal).update(
                 status='REJECTED',
-                note=f"Rejected Withdrawal to {withdrawal.withdrawal_method} (Funds Released)"
+                note=f"Rejected Withdrawal: {admin_note}"
             )
 
             NotificationService.send_notification(

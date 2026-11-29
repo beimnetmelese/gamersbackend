@@ -344,6 +344,9 @@ class WalletTransaction(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        ordering = ['-created_at']
+
     def __str__(self):
         return f"{self.transaction_type} ({self.direction}) {self.amount} ETB for {self.wallet.user.username}"
 
@@ -476,4 +479,31 @@ class PlatformSetting(models.Model):
     def get_setting(cls, key: str, default: str = "") -> str:
         obj = cls.objects.filter(key=key).first()
         return obj.value if obj else default
+
+
+class PlatformExpense(models.Model):
+    CATEGORY_CHOICES = [
+        ('SERVER', 'Server & Hosting'),
+        ('MARKETING', 'Marketing & Ads'),
+        ('PRIZE', 'Prizes & Product Sourcing'),
+        ('PAYMENT_FEES', 'Payment Gateway & Bank Fees'),
+        ('SALARY', 'Operations & Salaries'),
+        ('LEGAL', 'Legal & Compliance'),
+        ('OTHER', 'Other Expenses'),
+    ]
+
+    title = models.CharField(max_length=200)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='OTHER')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    expense_date = models.DateField(default=timezone.now)
+    notes = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='recorded_expenses')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-expense_date', '-created_at']
+
+    def __str__(self):
+        return f"{self.title} - {self.amount} ETB ({self.expense_date})"
+
 

@@ -5,7 +5,8 @@ from .views import (
     UserProfileViewSet, FavoriteViewSet, NotificationViewSet,
     CategoryViewSet, ProductViewSet, GameViewSet, WalletViewSet, PaymentSubmissionViewSet,
     WithdrawalRequestViewSet, UserAdminViewSet, SellerApplicationViewSet,
-    ProductDeliveryViewSet, SellerRatingViewSet, ReportViewSet, PlatformSettingViewSet
+    ProductDeliveryViewSet, SellerRatingViewSet, ReportViewSet, PlatformSettingViewSet,
+    PlatformExpenseViewSet
 )
 
 router = DefaultRouter()
@@ -24,6 +25,7 @@ router.register(r'reports', ReportViewSet, basename='report')
 router.register(r'settings', PlatformSettingViewSet, basename='platformsetting')
 router.register(r'users', UserAdminViewSet, basename='useradmin')
 router.register(r'sellers', SellerApplicationViewSet, basename='sellerapp')
+router.register(r'expenses', PlatformExpenseViewSet, basename='expense')
 
 urlpatterns = [
     path('auth/telegram/', telegram_auth_view, name='telegram_auth'),
