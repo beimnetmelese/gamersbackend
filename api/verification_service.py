@@ -15,16 +15,32 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_RECEIVER_NAME = getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')
+def get_expected_receiver_name(bank: str = 'cbe') -> str:
+    """Fetch the configured expected receiver name dynamically from PlatformSetting or settings."""
+    try:
+        from .models import PlatformSetting
+        bank_clean = (bank or 'cbe').lower().strip()
+        if 'telebirr' in bank_clean:
+            name = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT_NAME', '')
+        else:
+            name = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT_NAME', '')
+
+        if not name:
+            name = PlatformSetting.get_setting('PAYMENT_ACCOUNT_NAME', '')
+        if name:
+            return name
+    except Exception:
+        pass
+    return getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')
 
 
-def is_receiver_verified(actual_receiver: str, expected_receiver: str = None) -> bool:
+def is_receiver_verified(actual_receiver: str, expected_receiver: str = None, bank: str = 'cbe') -> bool:
     """
     Check if the receipt's receiver / credited party name matches expected receiver name.
-    Ignores case, normalizes whitespace, and supports token-based matching.
+    Ignores case, normalizes whitespace, and supports token & fuzzy Ethiopian transliteration matching.
     """
-    if expected_receiver is None:
-        expected_receiver = getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')
+    if not expected_receiver:
+        expected_receiver = get_expected_receiver_name(bank)
 
     if not actual_receiver:
         return False
@@ -35,13 +51,25 @@ def is_receiver_verified(actual_receiver: str, expected_receiver: str = None) ->
     if clean_actual == clean_expected:
         return True
 
+    # Exact substring match
+    if clean_expected in clean_actual or clean_actual in clean_expected:
+        return True
+
+    # Token-based matching: match if distinctive words in expected receiver appear in actual
     expected_words = [w for w in clean_expected.split() if len(w) > 1]
     if expected_words and all(word in clean_actual for word in expected_words):
         return True
 
-    # Fuzzy match for variations like Beiment / Beimnet / Melese
-    if ("beiment" in clean_actual or "beimnet" in clean_actual) and "melese" in clean_actual:
-        return True
+    # Transliteration flexibility for names like Bewnet / Beimnet / Beiment / Melese
+    transliteration_groups = [
+        {"bewnet", "beimnet", "beiment", "baymnt", "beimnt"},
+        {"melese", "meles", "mellese"},
+    ]
+    actual_tokens = set(clean_actual.split())
+    expected_tokens = set(clean_expected.split())
+    for group in transliteration_groups:
+        if (group & actual_tokens) and (group & expected_tokens):
+            return True
 
     return False
 
@@ -108,7 +136,7 @@ class PaymentVerificationService:
         requested_amount_dec = Decimal(str(requested_amount)).quantize(Decimal('0.01'))
         requested_amount_str = f"{requested_amount_dec:.2f}"
 
-        # 1. Check if this receipt reference has ALREADY been successfully verified for THIS bank
+        current_expected_receiver = get_expected_receiver_name(bank_clean)
         existing_successful = PaymentVerificationLog.objects.filter(
             bank=bank_clean,
             reference_id=reference_id,
@@ -133,7 +161,7 @@ class PaymentVerificationService:
                 cust_data = existing_successful.receipt_data.get("customer", {})
                 verified_receiver = tx_data.get("receiver") or tx_data.get("credited_party_name") or cust_data.get("customer_name")
 
-            receiver_verified = existing_successful.receiver_verified or is_receiver_verified(verified_receiver)
+            receiver_verified = existing_successful.receiver_verified or is_receiver_verified(verified_receiver, expected_receiver=current_expected_receiver, bank=bank_clean)
 
             # Record Duplicate Log
             PaymentVerificationLog.objects.create(
@@ -209,7 +237,7 @@ class PaymentVerificationService:
                 "reference_verified": False,
                 "amount_verified": False,
                 "receiver_verified": False,
-                "expected_receiver": EXPECTED_RECEIVER_NAME,
+                "expected_receiver": current_expected_receiver,
                 "verified_receiver": None,
                 "message": f"Unable to find or retrieve the {bank_clean.upper()} receipt."
             }, 404
@@ -239,7 +267,7 @@ class PaymentVerificationService:
                 "reference_verified": False,
                 "amount_verified": False,
                 "receiver_verified": False,
-                "expected_receiver": EXPECTED_RECEIVER_NAME,
+                "expected_receiver": current_expected_receiver,
                 "verified_receiver": None,
                 "message": f"{bank_clean.upper()} receipt service is temporarily unavailable or unreachable."
             }, 502
@@ -264,7 +292,7 @@ class PaymentVerificationService:
                 "reference_verified": False,
                 "amount_verified": False,
                 "receiver_verified": False,
-                "expected_receiver": EXPECTED_RECEIVER_NAME,
+                "expected_receiver": current_expected_receiver,
                 "verified_receiver": None,
                 "message": "An error occurred while verifying the payment."
             }, 500
@@ -289,7 +317,7 @@ class PaymentVerificationService:
             amount_verified = False
 
         actual_receiver_name = transaction_info.get("receiver")
-        receiver_verified = is_receiver_verified(actual_receiver_name)
+        receiver_verified = is_receiver_verified(actual_receiver_name, expected_receiver=current_expected_receiver, bank=bank_clean)
 
         has_transaction_details = (
             transferred_amount_str is not None or

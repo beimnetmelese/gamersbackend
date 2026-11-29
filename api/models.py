@@ -477,8 +477,37 @@ class PlatformSetting(models.Model):
 
     @classmethod
     def get_setting(cls, key: str, default: str = "") -> str:
+        # Direct match
         obj = cls.objects.filter(key=key).first()
-        return obj.value if obj else default
+        if obj and obj.value is not None:
+            return obj.value
+        # Case-insensitive match
+        obj = cls.objects.filter(key__iexact=key).first()
+        if obj and obj.value is not None:
+            return obj.value
+        # Common aliases mapping between frontend form fields and DB keys
+        aliases = {
+            'platform_commission_percent': 'PLATFORM_COMMISSION_PERCENT',
+            'PLATFORM_COMMISSION_PERCENT': 'platform_commission_percent',
+            'minimum_deposit_etb': 'MIN_DEPOSIT_ETB',
+            'MIN_DEPOSIT_ETB': 'minimum_deposit_etb',
+            'minimum_withdrawal_etb': 'MIN_WITHDRAWAL_ETB',
+            'MIN_WITHDRAWAL_ETB': 'minimum_withdrawal_etb',
+            'maximum_withdrawal_etb': 'MAX_WITHDRAWAL_ETB',
+            'MAX_WITHDRAWAL_ETB': 'maximum_withdrawal_etb',
+            'auto_approve_products': 'AUTO_APPROVE_VERIFIED_SELLERS_PRODUCTS',
+            'AUTO_APPROVE_VERIFIED_SELLERS_PRODUCTS': 'auto_approve_products',
+            'support_email': 'SUPPORT_EMAIL',
+            'SUPPORT_EMAIL': 'support_email',
+            'support_phone': 'SUPPORT_PHONE',
+            'SUPPORT_PHONE': 'support_phone',
+        }
+        alt_key = aliases.get(key)
+        if alt_key:
+            alt_obj = cls.objects.filter(key__iexact=alt_key).first()
+            if alt_obj and alt_obj.value is not None:
+                return alt_obj.value
+        return default
 
 
 class PlatformExpense(models.Model):

@@ -439,7 +439,11 @@ class ProductViewSet(viewsets.ModelViewSet):
             if not hasattr(user, 'seller_profile'):
                 raise permissions.exceptions.PermissionDenied("You must be an approved seller or admin to create products.")
             seller = user.seller_profile
-            approval_status = 'PENDING'
+            auto_approve = PlatformSetting.get_setting('auto_approve_products', 'false').strip().lower() in ('true', '1', 'yes')
+            if auto_approve and seller.status == 'VERIFIED':
+                approval_status = 'APPROVED'
+            else:
+                approval_status = 'PENDING'
 
         product = serializer.save(seller=seller, approval_status=approval_status)
 
@@ -2133,6 +2137,22 @@ class PlatformSettingViewSet(viewsets.ViewSet):
         cbe_name = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
         telebirr_acc = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '+251963659350'))
         telebirr_name = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
+        
+        try:
+            min_dep = float(Decimal(PlatformSetting.get_setting('MIN_DEPOSIT_ETB', '20.0') or '20.0'))
+        except Exception:
+            min_dep = 20.0
+
+        try:
+            min_wd = float(Decimal(PlatformSetting.get_setting('MIN_WITHDRAWAL_ETB', '100.0') or '100.0'))
+        except Exception:
+            min_wd = 100.0
+
+        try:
+            max_wd = float(Decimal(PlatformSetting.get_setting('MAX_WITHDRAWAL_ETB', '50000.0') or '50000.0'))
+        except Exception:
+            max_wd = 50000.0
+
         return Response({
             'cbe': {
                 'account_number': cbe_acc,
@@ -2141,6 +2161,11 @@ class PlatformSettingViewSet(viewsets.ViewSet):
             'telebirr': {
                 'account_number': telebirr_acc,
                 'account_name': telebirr_name,
+            },
+            'limits': {
+                'min_deposit': min_dep,
+                'min_withdrawal': min_wd,
+                'max_withdrawal': max_wd,
             }
         })
 

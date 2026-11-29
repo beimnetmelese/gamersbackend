@@ -10,7 +10,8 @@ from django.contrib.auth.models import User
 from django.conf import settings
 from .models import (
     Wallet, WalletTransaction, PaymentSubmission, WithdrawalRequest,
-    UserProfile, Notification, AuditLog, Game, GameParticipant, GameResult
+    UserProfile, Notification, AuditLog, Game, GameParticipant, GameResult,
+    PlatformSetting
 )
 
 class NotificationService:
@@ -155,6 +156,15 @@ class PaymentService:
 
         if amount <= Decimal('0.00'):
             return False, "Deposit amount must be greater than 0.", None, {}
+
+        try:
+            min_deposit_str = PlatformSetting.get_setting('MIN_DEPOSIT_ETB', '20.0')
+            min_deposit = Decimal(str(min_deposit_str).strip() or '20.0')
+        except Exception:
+            min_deposit = Decimal('20.00')
+
+        if amount < min_deposit:
+            return False, f"Minimum deposit amount is {min_deposit} ETB.", None, {}
 
         # Map bank code from payment_method or explicit bank arg
         bank_code = bank
@@ -360,8 +370,23 @@ class WithdrawalService:
         phone_number: str,
         amount: Decimal
     ) -> Tuple[bool, str, Optional[WithdrawalRequest]]:
-        if amount < Decimal('100.00'):
-            return False, "Minimum withdrawal amount is 100 ETB.", None
+        try:
+            min_wd_str = PlatformSetting.get_setting('MIN_WITHDRAWAL_ETB', '100.0')
+            min_wd = Decimal(str(min_wd_str).strip() or '100.0')
+        except Exception:
+            min_wd = Decimal('100.00')
+
+        try:
+            max_wd_str = PlatformSetting.get_setting('MAX_WITHDRAWAL_ETB', '50000.0')
+            max_wd = Decimal(str(max_wd_str).strip() or '50000.0')
+        except Exception:
+            max_wd = Decimal('50000.00')
+
+        if amount < min_wd:
+            return False, f"Minimum withdrawal amount is {min_wd} ETB.", None
+
+        if amount > max_wd:
+            return False, f"Maximum withdrawal amount is {max_wd} ETB.", None
 
         with transaction.atomic():
             wallet = WalletService.get_or_create_wallet(user)
