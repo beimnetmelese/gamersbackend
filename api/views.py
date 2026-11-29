@@ -2104,23 +2104,42 @@ class PlatformSettingViewSet(viewsets.ViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def list(self, request):
-        settings = PlatformSetting.objects.all()
-        if not settings.exists():
-            default_settings = [
-                ('PLATFORM_COMMISSION_PERCENT', '5.0', 'Platform commission taken from game pools (%)'),
-                ('MIN_WITHDRAWAL_ETB', '100.0', 'Minimum withdrawal amount in ETB'),
-                ('MAX_WITHDRAWAL_ETB', '50000.0', 'Maximum daily withdrawal amount in ETB'),
-                ('MIN_DEPOSIT_ETB', '50.0', 'Minimum deposit allowed in ETB'),
-                ('AUTO_APPROVE_VERIFIED_SELLERS_PRODUCTS', 'false', 'Automatically approve products added by verified sellers'),
-                ('MAINTENANCE_MODE', 'false', 'Put platform into maintenance mode'),
-                ('SUPPORT_PHONE', '+251 900 123 456', 'Customer support hotline phone number'),
-                ('SUPPORT_EMAIL', 'support@gamersplatform.et', 'Customer support official email'),
-            ]
-            for key, val, desc in default_settings:
-                PlatformSetting.objects.get_or_create(key=key, defaults={'value': val, 'description': desc})
-            settings = PlatformSetting.objects.all()
+        default_settings = [
+            ('PLATFORM_COMMISSION_PERCENT', '5.0', 'Platform commission taken from game pools (%)'),
+            ('MIN_WITHDRAWAL_ETB', '100.0', 'Minimum withdrawal amount in ETB'),
+            ('MAX_WITHDRAWAL_ETB', '50000.0', 'Maximum daily withdrawal amount in ETB'),
+            ('MIN_DEPOSIT_ETB', '50.0', 'Minimum deposit allowed in ETB'),
+            ('AUTO_APPROVE_VERIFIED_SELLERS_PRODUCTS', 'false', 'Automatically approve products added by verified sellers'),
+            ('MAINTENANCE_MODE', 'false', 'Put platform into maintenance mode'),
+            ('SUPPORT_PHONE', '+251 900 123 456', 'Customer support hotline phone number'),
+            ('SUPPORT_EMAIL', 'support@gamersplatform.et', 'Customer support official email'),
+            ('PAYMENT_CBE_ACCOUNT', getattr(settings, 'PAYMENT_CBE_ACCOUNT', '1000723053718'), 'CBE official deposit account number'),
+            ('PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')), 'CBE account holder name'),
+            ('PAYMENT_TELEBIRR_ACCOUNT', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '+251963659350'), 'Telebirr official deposit phone/account number'),
+            ('PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')), 'Telebirr account holder name'),
+        ]
+        for key, val, desc in default_settings:
+            PlatformSetting.objects.get_or_create(key=key, defaults={'value': val, 'description': desc})
+        settings_qs = PlatformSetting.objects.all()
 
-        return Response(PlatformSettingSerializer(settings, many=True).data)
+        return Response(PlatformSettingSerializer(settings_qs, many=True).data)
+
+    @action(detail=False, methods=['get'])
+    def payment_accounts(self, request):
+        cbe_acc = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT', getattr(settings, 'PAYMENT_CBE_ACCOUNT', '1000723053718'))
+        cbe_name = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
+        telebirr_acc = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '+251963659350'))
+        telebirr_name = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
+        return Response({
+            'cbe': {
+                'account_number': cbe_acc,
+                'account_name': cbe_name,
+            },
+            'telebirr': {
+                'account_number': telebirr_acc,
+                'account_name': telebirr_name,
+            }
+        })
 
     @action(detail=False, methods=['post'])
     def update_settings(self, request):

@@ -7,7 +7,8 @@ from django.core.management.base import BaseCommand
 from django.conf import settings
 from django.db import transaction
 from api.models import (
-    UserProfile, Wallet, PaymentSubmission, WithdrawalRequest, Game, GameParticipant, GameResult
+    UserProfile, Wallet, PaymentSubmission, WithdrawalRequest, Game, GameParticipant, GameResult,
+    PlatformSetting
 )
 from api.services import WalletService, PaymentService, WithdrawalService, NotificationService, AuthService
 from api.telegram_auth import get_or_create_telegram_user
@@ -362,10 +363,10 @@ class Command(BaseCommand):
 
     def cmd_wallet(self, api_url: str, web_app_url: str, chat_id: int, user):
         wallet = WalletService.get_or_create_wallet(user)
-        telebirr_acc = getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '0911223344')
-        telebirr_name = getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese'))
-        cbe_acc = getattr(settings, 'PAYMENT_CBE_ACCOUNT', '1000123456789')
-        cbe_name = getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese'))
+        telebirr_acc = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '+251963659350'))
+        telebirr_name = PlatformSetting.get_setting('PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
+        cbe_acc = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT', getattr(settings, 'PAYMENT_CBE_ACCOUNT', '1000723053718'))
+        cbe_name = PlatformSetting.get_setting('PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')))
 
         msg = f"💰 <b>ADDISGIGS WALLET & FUNDS</b>\n\n"
         msg += f"• <b>Available Balance:</b> {wallet.available_balance} ETB\n"
