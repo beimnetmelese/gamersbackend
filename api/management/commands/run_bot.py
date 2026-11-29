@@ -30,6 +30,10 @@ def sanitize_web_app_url(url: str) -> str:
 class Command(BaseCommand):
     help = 'Runs the official AddisGigs Telegram Bot daemon with instant auto-registration, HTTPS WebApp launcher, and clean single-message responses.'
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.admin_states: Dict[str, Dict[str, Any]] = {}
+
     def handle(self, *args, **options):
         bot_token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '').strip()
         if not bot_token:
@@ -90,9 +94,10 @@ class Command(BaseCommand):
     def handle_message(self, api_url: str, web_app_url: str, admin_ids: list, message: dict):
         chat_id = message.get("chat", {}).get("id")
         from_user = message.get("from", {})
-        raw_text = (message.get("text") or "").strip()
+        raw_text = (message.get("text") or message.get("caption") or "").strip()
+        has_media = bool(message.get("photo") or message.get("video") or message.get("document"))
 
-        if not chat_id or not from_user or not raw_text:
+        if not chat_id or not from_user or (not raw_text and not has_media):
             return
 
         tg_id = str(from_user.get("id"))
@@ -111,29 +116,51 @@ class Command(BaseCommand):
         is_admin = tg_id in admin_ids or profile.role == 'ADMIN' or user.is_staff
         lower_text = raw_text.lower()
 
-        self.stdout.write(self.style.SUCCESS(f"📩 [{tg_id}] {first_name}: {raw_text}"))
+        self.stdout.write(self.style.SUCCESS(f"📩 [{tg_id}] {first_name}: {raw_text or '[Media Message]'}"))
 
-        # 1. LAUNCH MINI APP / START COMMAND
+        # 0. Check if Admin is currently in an active Broadcast Announcement Flow
+        if is_admin and tg_id in self.admin_states:
+            self.handle_admin_broadcast_flow(api_url, web_app_url, chat_id, tg_id, message)
+            return
+
+        # 1. Admin Broadcast Button Triggers via Reply Keyboard or Slash Command
+        if is_admin and (
+            "send announcement with button" in lower_text or
+            lower_text.startswith("/broadcast_button") or
+            lower_text.startswith("/announcement_button")
+        ):
+            self.start_broadcast_flow(api_url, chat_id, tg_id, mode="with_button")
+            return
+
+        if is_admin and (
+            "send announcement" in lower_text or
+            lower_text.startswith("/broadcast") or
+            lower_text.startswith("/announcement")
+        ):
+            self.start_broadcast_flow(api_url, chat_id, tg_id, mode="simple")
+            return
+
+        # 2. LAUNCH MINI APP / START COMMAND
         if lower_text.startswith("/start") or "launch" in lower_text or "mini app" in lower_text or "open app" in lower_text or "play" in lower_text:
             self.cmd_start(api_url, web_app_url, chat_id, tg_id, username, first_name, user, profile, is_admin)
 
-        # 2. USER PROFILE & STATS
+        # 3. USER PROFILE & STATS
         elif lower_text.startswith("/profile") or "profile" in lower_text or "account" in lower_text:
             self.cmd_profile(api_url, web_app_url, chat_id, user, profile, is_admin)
 
-        # 3. WALLET & BALANCE DETAILS
+        # 4. WALLET & BALANCE DETAILS
         elif lower_text.startswith("/wallet") or lower_text.startswith("/balance") or "wallet" in lower_text or "balance" in lower_text or "funds" in lower_text:
             self.cmd_wallet(api_url, web_app_url, chat_id, user)
 
-        # 4. HELP & SUPPORT
+        # 5. HELP & SUPPORT
         elif lower_text.startswith("/help") or lower_text.startswith("/support") or "help" in lower_text or "support" in lower_text or "faq" in lower_text:
             self.cmd_help(api_url, web_app_url, chat_id, is_admin)
 
-        # 5. USER REGISTRATION
+        # 6. USER REGISTRATION
         elif lower_text.startswith("/register") or "register" in lower_text:
             self.do_register(api_url, web_app_url, chat_id, tg_id, username, first_name, last_name, admin_ids)
 
-        # 6. RESTRICTED ADMIN COMMANDS
+        # 7. RESTRICTED ADMIN COMMANDS
         elif lower_text.startswith("/admin") or "admin" in lower_text:
             if is_admin:
                 self.cmd_admin_panel(api_url, chat_id)
@@ -187,6 +214,266 @@ class Command(BaseCommand):
         else:
             # Fallback for unrecognized messages
             self.cmd_start(api_url, web_app_url, chat_id, tg_id, username, first_name, user, profile, is_admin)
+
+    # =========================================================================
+    # ADMIN ANNOUNCEMENT BROADCASTING ENGINE
+    # =========================================================================
+    def start_broadcast_flow(self, api_url: str, chat_id: int, tg_id: str, mode: str):
+        cancel_keyboard = [[{"text": "❌ Cancel Broadcast"}]]
+
+        if mode == "with_button":
+            self.admin_states[tg_id] = {
+                "mode": "with_button",
+                "step": "awaiting_button"
+            }
+            msg = (
+                "🔗 <b>BROADCAST ANNOUNCEMENT WITH BUTTON</b>\n\n"
+                "<b>Step 1/2:</b> Send the button label and URL separated by <code>|</code>\n\n"
+                "<b>Format:</b>\n"
+                "<code>Button Text | https://yourlink.com</code>\n\n"
+                "<b>Examples:</b>\n"
+                "• <code>🎮 Play and Win | webapp</code>\n"
+                "• <code>📢 Join Channel | https://t.me/bingo0testchannel</code>\n\n"
+                "<i>Type /cancel or tap Cancel to abort.</i>"
+            )
+        else:
+            self.admin_states[tg_id] = {
+                "mode": "simple",
+                "step": "awaiting_content"
+            }
+            msg = (
+                "📢 <b>BROADCAST ANNOUNCEMENT TO ALL USERS</b>\n\n"
+                "Please send the announcement message now:\n"
+                "• ✍️ <b>Plain text message</b>\n"
+                "• 🖼️ <b>Photo (with or without text caption)</b>\n"
+                "• 🎥 <b>Video (with or without text caption)</b>\n"
+                "• 📁 <b>Document / File (with or without caption)</b>\n\n"
+                "<i>Type /cancel or tap Cancel to abort.</i>"
+            )
+
+        self.send_payload(api_url, {
+            "chat_id": chat_id,
+            "text": msg,
+            "parse_mode": "HTML",
+            "reply_markup": {
+                "keyboard": cancel_keyboard,
+                "resize_keyboard": True
+            }
+        })
+
+    def handle_admin_broadcast_flow(self, api_url: str, web_app_url: str, chat_id: int, tg_id: str, message: dict):
+        state = self.admin_states.get(tg_id, {})
+        step = state.get("step")
+        mode = state.get("mode")
+        raw_text = (message.get("text") or message.get("caption") or "").strip()
+
+        # Cancellation check
+        if raw_text.lower() in ("/cancel", "cancel", "❌ cancel broadcast", "❌ cancel"):
+            if tg_id in self.admin_states:
+                del self.admin_states[tg_id]
+            admin_keyboard = [
+                [{"text": "📢 Send Announcement"}],
+                [{"text": "🔗 Send Announcement with Button"}]
+            ]
+            self.send_payload(api_url, {
+                "chat_id": chat_id,
+                "text": "❌ <b>Broadcast cancelled.</b>",
+                "parse_mode": "HTML",
+                "reply_markup": {
+                    "keyboard": admin_keyboard,
+                    "resize_keyboard": True
+                }
+            })
+            return
+
+        # STEP 1: Awaiting button definition
+        if step == "awaiting_button":
+            if not raw_text:
+                self.send_message(api_url, chat_id, "⚠️ Please provide button text and link, e.g.:\n<code>Play and Win | webapp</code>")
+                return
+
+            if "|" in raw_text:
+                parts = [p.strip() for p in raw_text.split("|", 1)]
+            elif "\n" in raw_text:
+                parts = [p.strip() for p in raw_text.split("\n", 1)]
+            elif "," in raw_text:
+                parts = [p.strip() for p in raw_text.split(",", 1)]
+            else:
+                parts = [raw_text.strip(), web_app_url]
+
+            btn_text = parts[0]
+            btn_url = parts[1] if len(parts) > 1 and parts[1] else web_app_url
+
+            if btn_url.lower() in ("webapp", "app", "play", "game"):
+                btn_url = web_app_url
+            elif not (btn_url.startswith("http://") or btn_url.startswith("https://") or btn_url.startswith("tg://")):
+                btn_url = "https://" + btn_url
+
+            self.admin_states[tg_id] = {
+                "step": "awaiting_content",
+                "mode": "with_button",
+                "btn_text": btn_text,
+                "btn_url": btn_url
+            }
+
+            cancel_keyboard = [[{"text": "❌ Cancel Broadcast"}]]
+            msg = (
+                f"✅ <b>Inline Button Configured:</b>\n"
+                f"• Label: <b>[{btn_text}]</b>\n"
+                f"• URL: <code>{btn_url}</code>\n\n"
+                f"<b>Step 2/2:</b> Now send the message or media to broadcast:\n"
+                f"• ✍️ <b>Plain text</b>\n"
+                f"• 🖼️ <b>Photo (with/without caption)</b>\n"
+                f"• 🎥 <b>Video (with/without caption)</b>\n"
+                f"• 📁 <b>Document/File (with/without caption)</b>\n\n"
+                f"<i>Type /cancel or tap Cancel to abort.</i>"
+            )
+            self.send_payload(api_url, {
+                "chat_id": chat_id,
+                "text": msg,
+                "parse_mode": "HTML",
+                "reply_markup": {
+                    "keyboard": cancel_keyboard,
+                    "resize_keyboard": True
+                }
+            })
+            return
+
+        # STEP 2: Awaiting content and execute broadcast
+        if step == "awaiting_content":
+            media_type = "text"
+            file_id = None
+            caption = (message.get("caption") or message.get("text") or "").strip()
+
+            if message.get("photo"):
+                media_type = "photo"
+                file_id = message["photo"][-1]["file_id"]
+            elif message.get("video"):
+                media_type = "video"
+                file_id = message["video"]["file_id"]
+            elif message.get("document"):
+                media_type = "document"
+                file_id = message["document"]["file_id"]
+            elif message.get("text"):
+                media_type = "text"
+            else:
+                self.send_message(api_url, chat_id, "⚠️ Unsupported format. Please send text, photo, video, or a document file.")
+                return
+
+            inline_keyboard = None
+            if mode == "with_button":
+                btn_text = state.get("btn_text", "Play and Win")
+                btn_url = state.get("btn_url", web_app_url)
+                if btn_url == web_app_url or "web_app" in btn_url.lower():
+                    inline_keyboard = [[{"text": btn_text, "web_app": {"url": web_app_url}}]]
+                else:
+                    inline_keyboard = [[{"text": btn_text, "url": btn_url}]]
+
+            self.execute_broadcast(api_url, chat_id, tg_id, media_type, file_id, caption, inline_keyboard, state)
+
+    def execute_broadcast(self, api_url: str, chat_id: int, tg_id: str, media_type: str, file_id: Optional[str], text_content: str, inline_keyboard: Optional[list], state: dict):
+        self.send_message(api_url, chat_id, "⏳ <i>Broadcasting message to all users... Please wait.</i>")
+
+        users_qs = UserProfile.objects.exclude(telegram_id__isnull=True).exclude(telegram_id='')
+        recipient_ids = list(users_qs.values_list('telegram_id', flat=True).distinct())
+
+        success_count = 0
+        fail_count = 0
+
+        for uid in recipient_ids:
+            try:
+                clean_uid = str(uid).strip()
+                if not clean_uid:
+                    continue
+
+                payload = {"chat_id": clean_uid}
+                if inline_keyboard:
+                    payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
+
+                endpoint = f"{api_url}/sendMessage"
+                if media_type == "photo":
+                    endpoint = f"{api_url}/sendPhoto"
+                    payload["photo"] = file_id
+                    if text_content:
+                        payload["caption"] = text_content
+                        payload["parse_mode"] = "HTML"
+                elif media_type == "video":
+                    endpoint = f"{api_url}/sendVideo"
+                    payload["video"] = file_id
+                    if text_content:
+                        payload["caption"] = text_content
+                        payload["parse_mode"] = "HTML"
+                elif media_type == "document":
+                    endpoint = f"{api_url}/sendDocument"
+                    payload["document"] = file_id
+                    if text_content:
+                        payload["caption"] = text_content
+                        payload["parse_mode"] = "HTML"
+                else:
+                    endpoint = f"{api_url}/sendMessage"
+                    payload["text"] = text_content
+                    payload["parse_mode"] = "HTML"
+
+                res = requests.post(endpoint, json=payload, timeout=6)
+                if res.status_code == 200:
+                    success_count += 1
+                elif res.status_code == 400 and ("can't parse entities" in res.text or "entity" in res.text.lower()):
+                    # Retry without HTML parse mode if admin included unescaped HTML characters
+                    payload.pop("parse_mode", None)
+                    res2 = requests.post(endpoint, json=payload, timeout=6)
+                    if res2.status_code == 200:
+                        success_count += 1
+                    else:
+                        fail_count += 1
+                else:
+                    fail_count += 1
+
+                time.sleep(0.04)
+
+            except Exception:
+                fail_count += 1
+
+        if tg_id in self.admin_states:
+            del self.admin_states[tg_id]
+
+        admin_keyboard = [
+            [{"text": "📢 Send Announcement"}],
+            [{"text": "🔗 Send Announcement with Button"}]
+        ]
+
+        report = f"🎉 <b>BROADCAST COMPLETED!</b>\n\n"
+        report += f"• <b>Total Targets:</b> {len(recipient_ids)}\n"
+        report += f"• <b>Successfully Delivered:</b> {success_count} ✅\n"
+        report += f"• <b>Failed / Blocked:</b> {fail_count} ❌\n"
+        if inline_keyboard:
+            report += f"• <b>Attached Button:</b> [{state.get('btn_text')}] ➔ {state.get('btn_url')}\n"
+
+        self.send_payload(api_url, {
+            "chat_id": chat_id,
+            "text": report,
+            "parse_mode": "HTML",
+            "reply_markup": {
+                "keyboard": admin_keyboard,
+                "resize_keyboard": True
+            }
+        })
+
+    def remove_user_keyboard(self, api_url: str, chat_id: int):
+        """
+        Cleanly removes persistent reply keyboard for normal users without clutter.
+        """
+        try:
+            res = requests.post(f"{api_url}/sendMessage", json={
+                "chat_id": chat_id,
+                "text": "...",
+                "reply_markup": {"remove_keyboard": True}
+            }, timeout=3)
+            if res.ok:
+                mid = res.json().get("result", {}).get("message_id")
+                if mid:
+                    requests.post(f"{api_url}/deleteMessage", json={"chat_id": chat_id, "message_id": mid}, timeout=3)
+        except Exception:
+            pass
 
     def handle_callback_query(self, api_url: str, web_app_url: str, admin_ids: list, cb: dict):
         cb_id = cb.get("id")
@@ -249,43 +536,61 @@ class Command(BaseCommand):
     # SMART COMMAND HANDLERS
     # =========================================================================
     def cmd_start(self, api_url: str, web_app_url: str, chat_id: int, tg_id: str, username: str, first_name: str, user, profile: UserProfile, is_admin: bool):
-        wallet = WalletService.get_or_create_wallet(user)
-        stats = AuthService.get_user_stats(user)
-
+        channel_url = PlatformSetting.get_setting('TELEGRAM_CHANNEL_URL', getattr(settings, 'TELEGRAM_CHANNEL_URL', 'https://t.me/bingo0testchannel'))
         display_name = first_name or profile.telegram_first_name or username or user.username
-        username_display = f"@{profile.telegram_username}" if profile.telegram_username else user.username
 
-        msg = f"👋 <b>Welcome to AddisGigs Games, {display_name}!</b> 🎮\n\n"
-        msg += f"👤 <b>Account:</b> {username_display} (ID: <code>{tg_id}</code>)\n"
-        msg += f"👑 <b>Role:</b> {profile.role}\n"
-        msg += f"💰 <b>Available Balance:</b> {wallet.available_balance} ETB (Total: {wallet.balance} ETB)\n"
-        msg += f"🎮 <b>Games Played:</b> {stats.get('games_played', 0)} | 🏆 <b>Wins:</b> {stats.get('games_won', 0)}\n\n"
-        msg += "Tap <b>🎮 Launch AddisGigs Mini App</b> below to play live challenges!"
+        msg = (
+            f"👋 <b>Welcome to AddisGigs Games, {display_name}!</b> 🎮\n\n"
+            "Play real-time exciting games, compete with other players, and win real cash rewards & physical prizes!\n\n"
+            "Tap <b>Play and Win</b> below to start playing right now, or join our official channel for announcements, winners, and giveaways!"
+        )
 
         inline_keyboard = [
             [
                 {
-                    "text": "🎮 Launch AddisGigs Mini App",
+                    "text": "🎮 Play and Win",
                     "web_app": {"url": web_app_url}
                 }
             ],
             [
-                {"text": "💰 Wallet & Funds", "callback_data": "show_wallet"},
-                {"text": "👤 My Profile", "callback_data": "show_profile"}
-            ],
-            [
-                {"text": "ℹ️ Help & Support", "callback_data": "show_help"}
+                {
+                    "text": "📢 Join Our Telegram Channel",
+                    "url": channel_url
+                }
             ]
         ]
 
-        persistent_keyboard = [
-            [{"text": "🎮 Launch Mini App", "web_app": {"url": web_app_url}}, "💰 Wallet"],
-            ["👤 Profile", "ℹ️ Help"]
-        ]
         if is_admin:
-            persistent_keyboard.append(["⚡ Admin Panel", "📥 Pending Deposits"])
-
-        self.send_clean_message(api_url, chat_id, msg, inline_keyboard, persistent_keyboard)
+            # 1. Send start message with inline buttons
+            self.send_payload(api_url, {
+                "chat_id": chat_id,
+                "text": msg,
+                "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": inline_keyboard}
+            })
+            # 2. Present admin broadcast keyboard
+            admin_keyboard = [
+                [{"text": "📢 Send Announcement"}],
+                [{"text": "🔗 Send Announcement with Button"}]
+            ]
+            self.send_payload(api_url, {
+                "chat_id": chat_id,
+                "text": "👑 <b>Admin Controls Active:</b> Use the buttons below to broadcast announcements to all users.",
+                "parse_mode": "HTML",
+                "reply_markup": {
+                    "keyboard": admin_keyboard,
+                    "resize_keyboard": True
+                }
+            })
+        else:
+            # Normal user: remove any persistent keyboard, send only the 2 inline buttons
+            self.remove_user_keyboard(api_url, chat_id)
+            self.send_payload(api_url, {
+                "chat_id": chat_id,
+                "text": msg,
+                "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": inline_keyboard}
+            })
 
     def do_register(self, api_url: str, web_app_url: str, chat_id: int, tg_id: str, username: str, first_name: str, last_name: str, admin_ids: list):
         try:
@@ -295,39 +600,57 @@ class Command(BaseCommand):
                 first_name=first_name,
                 last_name=last_name
             )
-            wallet = WalletService.get_or_create_wallet(user)
             is_admin = tg_id in admin_ids or profile.role == 'ADMIN'
             display_name = first_name or profile.telegram_first_name or username or user.username
+            channel_url = PlatformSetting.get_setting('TELEGRAM_CHANNEL_URL', getattr(settings, 'TELEGRAM_CHANNEL_URL', 'https://t.me/bingo0testchannel'))
 
-            msg = f"🎉 <b>ACCOUNT REGISTERED SUCCESSFULLY!</b>\n\n"
-            msg += f"Welcome to AddisGigs Games, <b>{display_name}</b>!\n"
-            msg += f"Your ETB wallet and account have been activated.\n\n"
-            msg += f"👤 <b>Telegram ID:</b> <code>{tg_id}</code>\n"
-            msg += f"💰 <b>Initial Balance:</b> {wallet.balance} ETB\n"
-            msg += f"👑 <b>Role:</b> {profile.role}\n\n"
-            msg += "Tap below to launch the Mini App and join live competitions:"
+            msg = (
+                f"🎉 <b>ACCOUNT REGISTERED SUCCESSFULLY!</b>\n\n"
+                f"Welcome to AddisGigs Games, <b>{display_name}</b>!\n"
+                f"Your account and ETB wallet are ready.\n\n"
+                f"Tap <b>Play and Win</b> below to start playing right now, or join our official channel for announcements:"
+            )
 
             inline_keyboard = [
                 [
                     {
-                        "text": "🎮 Launch AddisGigs Mini App",
+                        "text": "🎮 Play and Win",
                         "web_app": {"url": web_app_url}
                     }
                 ],
                 [
-                    {"text": "💰 Wallet & Deposit", "callback_data": "show_wallet"},
-                    {"text": "👤 View Profile", "callback_data": "show_profile"}
+                    {
+                        "text": "📢 Join Our Telegram Channel",
+                        "url": channel_url
+                    }
                 ]
             ]
 
-            persistent_keyboard = [
-                [{"text": "🎮 Launch Mini App", "web_app": {"url": web_app_url}}, "💰 Wallet"],
-                ["👤 Profile", "ℹ️ Help"]
-            ]
             if is_admin:
-                persistent_keyboard.append(["⚡ Admin Panel", "📥 Pending Deposits"])
-
-            self.send_clean_message(api_url, chat_id, msg, inline_keyboard, persistent_keyboard)
+                self.send_payload(api_url, {
+                    "chat_id": chat_id,
+                    "text": msg,
+                    "parse_mode": "HTML",
+                    "reply_markup": {"inline_keyboard": inline_keyboard}
+                })
+                admin_keyboard = [
+                    [{"text": "📢 Send Announcement"}],
+                    [{"text": "🔗 Send Announcement with Button"}]
+                ]
+                self.send_payload(api_url, {
+                    "chat_id": chat_id,
+                    "text": "👑 <b>Admin Controls Active:</b>",
+                    "parse_mode": "HTML",
+                    "reply_markup": {"keyboard": admin_keyboard, "resize_keyboard": True}
+                })
+            else:
+                self.remove_user_keyboard(api_url, chat_id)
+                self.send_payload(api_url, {
+                    "chat_id": chat_id,
+                    "text": msg,
+                    "parse_mode": "HTML",
+                    "reply_markup": {"inline_keyboard": inline_keyboard}
+                })
 
         except Exception as e:
             self.send_message(api_url, chat_id, f"❌ Registration error: {str(e)}")

@@ -33,6 +33,7 @@ APP_MODE = os.environ.get('APP_MODE', 'test').strip().lower()
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '')
 TELEGRAM_BOT_USERNAME = os.environ.get('TELEGRAM_BOT_USERNAME', 'AddisGigsGameBot')
+TELEGRAM_CHANNEL_URL = os.environ.get('TELEGRAM_CHANNEL_URL', 'https://t.me/bingo0testchannel')
 
 # Multi-Admin Support via Telegram User IDs
 RAW_ADMIN_IDS = os.environ.get('TELEGRAM_ADMIN_IDS', os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '1166925225'))

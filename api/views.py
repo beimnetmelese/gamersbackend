@@ -2117,6 +2117,7 @@ class PlatformSettingViewSet(viewsets.ViewSet):
             ('PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_CBE_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')), 'CBE account holder name'),
             ('PAYMENT_TELEBIRR_ACCOUNT', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT', '+251963659350'), 'Telebirr official deposit phone/account number'),
             ('PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_TELEBIRR_ACCOUNT_NAME', getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')), 'Telebirr account holder name'),
+            ('TELEGRAM_CHANNEL_URL', getattr(settings, 'TELEGRAM_CHANNEL_URL', 'https://t.me/bingo0testchannel'), 'Official Telegram channel community link'),
         ]
         for key, val, desc in default_settings:
             PlatformSetting.objects.get_or_create(key=key, defaults={'value': val, 'description': desc})
