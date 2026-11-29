@@ -1526,16 +1526,18 @@ class UserAdminViewSet(viewsets.ViewSet):
 
         pending_withdrawal_value = period_withdrawals.filter(status='PENDING').aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
         net_cash_flow = total_deposits_val - total_withdrawals_val
-        gross_profit = commission_val
+        # For direct platform ownership with no 3rd-party sellers, Gross Profit is Gross Revenue minus refunds
+        gross_profit = max(Decimal('0.00'), platform_volume - refund_transactions_val)
         cash_outflow = total_withdrawals_val + reward_transactions_val + refund_transactions_val + total_expenses_val
-        net_profit = gross_profit - refund_transactions_val - total_expenses_val
-        net_revenue_val = max(Decimal('0.00'), platform_volume - total_expenses_val)
+        # Net Profit = Gross Revenue minus Refunds minus Platform Expenses
+        net_profit = platform_volume - refund_transactions_val - total_expenses_val
+        net_revenue_val = platform_volume - total_expenses_val
 
         approved_deposit_count = period_payments.filter(status='APPROVED').count()
         total_deposit_count = period_payments.count()
         payout_ratio = (total_withdrawals_val / total_deposits_val) * Decimal('100') if total_deposits_val else Decimal('0.00')
         refund_rate = (refund_transactions_val / platform_volume) * Decimal('100') if platform_volume else Decimal('0.00')
-        commission_margin = (gross_profit / platform_volume) * Decimal('100') if platform_volume else Decimal('0.00')
+        commission_margin = (commission_val / platform_volume) * Decimal('100') if platform_volume else Decimal('0.00')
         deposit_approval_rate = (Decimal(approved_deposit_count) / Decimal(total_deposit_count)) * Decimal('100') if total_deposit_count else Decimal('0.00')
         post_withdrawal_liquidity = available_wallet_balance - pending_withdrawal_value
 
