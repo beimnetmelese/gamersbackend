@@ -39,42 +39,21 @@ EXPECTED_RECEIVER_NAME = getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Mele
 
 def is_receiver_verified(actual_receiver: str, expected_receiver: str = None, bank: str = 'cbe') -> bool:
     """
-    Check if the receipt's receiver / credited party name matches expected receiver name.
-    Ignores case, normalizes whitespace, and supports token & fuzzy Ethiopian transliteration matching.
+    Check if the receipt's receiver / credited party name matches the expected receiver name.
+    Strictly checks the letters (case-insensitive and normalized whitespace), so it must exactly
+    match the account holder name configured in Platform Settings.
     """
     if not expected_receiver:
         expected_receiver = get_expected_receiver_name(bank)
 
-    if not actual_receiver:
+    if not actual_receiver or not expected_receiver:
         return False
 
-    clean_actual = ' '.join(str(actual_receiver).split()).lower()
-    clean_expected = ' '.join(str(expected_receiver).split()).lower()
+    clean_actual = ' '.join(str(actual_receiver).strip().split()).lower()
+    clean_expected = ' '.join(str(expected_receiver).strip().split()).lower()
 
-    if clean_actual == clean_expected:
-        return True
-
-    # Exact substring match
-    if clean_expected in clean_actual or clean_actual in clean_expected:
-        return True
-
-    # Token-based matching: match if distinctive words in expected receiver appear in actual
-    expected_words = [w for w in clean_expected.split() if len(w) > 1]
-    if expected_words and all(word in clean_actual for word in expected_words):
-        return True
-
-    # Transliteration flexibility for names like Bewnet / Beimnet / Beiment / Melese
-    transliteration_groups = [
-        {"bewnet", "beimnet", "beiment", "baymnt", "beimnt"},
-        {"melese", "meles", "mellese"},
-    ]
-    actual_tokens = set(clean_actual.split())
-    expected_tokens = set(clean_expected.split())
-    for group in transliteration_groups:
-        if (group & actual_tokens) and (group & expected_tokens):
-            return True
-
-    return False
+    # Exact string match (ignoring capitalization and multiple consecutive spaces)
+    return clean_actual == clean_expected
 
 
 def notify_admins(title: str, message: str, event_type: str = 'DEPOSIT'):
