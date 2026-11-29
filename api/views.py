@@ -144,6 +144,8 @@ def telegram_auth_view(request):
             seller.status = 'VERIFIED'
             seller.save()
 
+    user.last_login = timezone.now()
+    user.save(update_fields=['last_login'])
     login(request, user)
     wallet = WalletService.get_or_create_wallet(user)
     token, _ = Token.objects.get_or_create(user=user)
@@ -230,6 +232,8 @@ def login_user(request):
     if not user.is_active:
         return Response({'error': 'Account is deactivated or suspended.'}, status=status.HTTP_403_FORBIDDEN)
 
+    user.last_login = timezone.now()
+    user.save(update_fields=['last_login'])
     login(request, user)
     wallet = WalletService.get_or_create_wallet(user)
     token, _ = Token.objects.get_or_create(user=user)
@@ -614,6 +618,11 @@ class UserProfileViewSet(viewsets.ModelViewSet):
             if privacy is not None: profile.privacy_settings = privacy
             if lang is not None: profile.language = lang
             profile.save()
+
+        now = timezone.now()
+        if not user.last_login or (now - user.last_login).total_seconds() > 900:
+            user.last_login = now
+            user.save(update_fields=['last_login'])
 
         data = UserProfileSerializer(profile).data
         data['user'] = UserSerializer(user).data
@@ -1463,8 +1472,10 @@ class UserAdminViewSet(viewsets.ViewSet):
         period_user_ids.update(User.objects.filter(is_active=True, date_joined__gte=period_start, date_joined__lt=period_end).values_list('id', flat=True))
         period_user_ids.update(GameParticipant.objects.filter(joined_at__gte=period_start, joined_at__lt=period_end).values_list('user_id', flat=True))
         period_user_ids.update(PaymentSubmission.objects.filter(submitted_at__gte=period_start, submitted_at__lt=period_end).values_list('user_id', flat=True))
+        # Unique active users in period (deduplicated by user ID)
         daily_active_users = len(period_user_ids)
-        daily_game_players = GameParticipant.objects.filter(joined_at__gte=period_start, joined_at__lt=period_end).values('user_id').distinct().count()
+        # Total game entries/plays in period (if one user enters 2 games, counted as 2)
+        daily_game_players = GameParticipant.objects.filter(joined_at__gte=period_start, joined_at__lt=period_end).count()
 
         retention_eligible = User.objects.filter(date_joined__lt=retention_start).count()
         retained_users = User.objects.filter(
