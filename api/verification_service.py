@@ -34,6 +34,9 @@ def get_expected_receiver_name(bank: str = 'cbe') -> str:
     return getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')
 
 
+EXPECTED_RECEIVER_NAME = getattr(settings, 'PAYMENT_ACCOUNT_NAME', 'Beiment Melese')
+
+
 def is_receiver_verified(actual_receiver: str, expected_receiver: str = None, bank: str = 'cbe') -> bool:
     """
     Check if the receipt's receiver / credited party name matches expected receiver name.
@@ -198,7 +201,7 @@ class PaymentVerificationService:
                 "reference_verified": True,
                 "amount_verified": amount_verified,
                 "receiver_verified": receiver_verified,
-                "expected_receiver": EXPECTED_RECEIVER_NAME,
+                "expected_receiver": current_expected_receiver,
                 "verified_receiver": verified_receiver,
                 "requested_amount": requested_amount_str,
                 "verified_amount": verified_amt_str,
@@ -365,7 +368,7 @@ class PaymentVerificationService:
                 "reference_verified": True,
                 "amount_verified": True,
                 "receiver_verified": True,
-                "expected_receiver": EXPECTED_RECEIVER_NAME,
+                "expected_receiver": current_expected_receiver,
                 "verified_receiver": actual_receiver_name,
                 "requested_amount": requested_amount_str,
                 "verified_amount": verified_amount_str,
@@ -381,7 +384,7 @@ class PaymentVerificationService:
             mismatches.append("payment amount does not match the receipt")
         if not receiver_verified:
             recipient_label = "Credited Party name" if bank_clean == 'telebirr' else "Receiver name"
-            mismatches.append(f"{recipient_label} does not match expected ('{EXPECTED_RECEIVER_NAME}')")
+            mismatches.append(f"{recipient_label} does not match expected ('{current_expected_receiver}')")
 
         message = "; ".join(mismatches).capitalize() + "."
 
@@ -407,7 +410,7 @@ class PaymentVerificationService:
             "reference_verified": reference_verified,
             "amount_verified": amount_verified,
             "receiver_verified": receiver_verified,
-            "expected_receiver": EXPECTED_RECEIVER_NAME,
+            "expected_receiver": current_expected_receiver,
             "verified_receiver": actual_receiver_name,
             "requested_amount": requested_amount_str,
             "verified_amount": verified_amount_str,
