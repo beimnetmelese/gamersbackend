@@ -2,6 +2,7 @@ import random
 from collections import Counter
 from typing import Optional, Tuple
 from .models import Game, GameParticipant, GameResult, ProductDelivery
+from .services import NotificationService
 
 CARD_RANKS = {
     'A': 14, 'K': 13, 'Q': 12, 'J': 11,
@@ -160,6 +161,52 @@ def resolve_game_winner(game: Game) -> Tuple[Optional[GameResult], str]:
                     'status': 'PREPARING'
                 }
             )
+        except Exception:
+            pass
+
+    # Notify winner & notify admins via Telegram Bot
+    if winner_user:
+        try:
+            profile = getattr(winner_user, 'profile', None)
+            phone = (profile.phone_number if profile and profile.phone_number else '').strip() or 'Not provided'
+            winner_tg_id = profile.telegram_id if profile and profile.telegram_id else (profile.telegram_chat_id if profile else '')
+            winner_tg_user = f"@{profile.telegram_username}" if profile and profile.telegram_username else f"@{winner_user.username}"
+            product_name = game.product.title if hasattr(game, 'product') and game.product else game.title
+            raw_val = getattr(game, 'product_valuation', 0) or (game.product.market_price if hasattr(game, 'product') and game.product else 0)
+            valuation = float(raw_val or 0)
+
+            # 1. Send in-app notification & Telegram direct message to winner
+            winner_text = (
+                f"🎉 <b>CONGRATULATIONS! YOU ARE THE WINNER!</b> 🎉\n\n"
+                f"🏆 <b>Competition:</b> {game.title}\n"
+                f"🎁 <b>Product Won:</b> {product_name}\n"
+                f"💎 <b>Estimated Value:</b> {valuation:,.2f} ETB\n\n"
+                f"Our admin team will contact you at your registered phone number (<b>{phone}</b>) to coordinate prize delivery!\n"
+                f"Thank you for participating on AddisGigs!"
+            )
+            NotificationService.send_notification(
+                winner_user,
+                title=f"🏆 YOU WON: {product_name}!",
+                message=f"Congratulations! You won {game.title}. Our team will contact you at {phone}.",
+                event_type='GAME'
+            )
+            if winner_tg_id:
+                NotificationService.send_telegram_direct_message(winner_tg_id, winner_text)
+
+            # 2. Send instant winner notification to Admins via Telegram
+            admin_text = (
+                f"🚨 <b>GAME RESOLUTION: WINNER ANNOUNCED!</b> 🚨\n\n"
+                f"🏆 <b>Game:</b> {game.title} (ID #{game.id})\n"
+                f"🎁 <b>Product Won:</b> {product_name}\n"
+                f"💰 <b>Valuation:</b> {valuation:,.2f} ETB\n\n"
+                f"👑 <b>Winner Info:</b>\n"
+                f"• <b>User:</b> {winner_tg_user} (ID #{winner_user.id})\n"
+                f"• <b>Telegram ID:</b> <code>{winner_tg_id or 'N/A'}</code>\n"
+                f"• <b>Phone Number:</b> <b>{phone}</b>\n"
+                f"• <b>Total Participants:</b> {game.participants.count()}\n"
+                f"• <b>Winning Selection/Value:</b> {result.winning_value or 'N/A'}"
+            )
+            NotificationService.notify_admins_telegram(admin_text)
         except Exception:
             pass
 

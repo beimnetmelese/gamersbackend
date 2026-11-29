@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
+from django.conf import settings
 from .models import (
     Wallet, WalletTransaction, PaymentSubmission, WithdrawalRequest,
     UserProfile, Notification, AuditLog, Game, GameParticipant, GameResult
@@ -24,19 +25,52 @@ class NotificationService:
 
         # Optional Telegram notification mirroring hook if configured
         try:
-            token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-            chat_id = getattr(getattr(user, 'profile', None), 'telegram_chat_id', None)
+            token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() or getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+            profile = getattr(user, 'profile', None)
+            chat_id = getattr(profile, 'telegram_chat_id', None) or getattr(profile, 'telegram_id', None)
             if token and chat_id:
                 text = f"<b>{title}</b>\n{message}"
                 requests.post(
                     f"https://api.telegram.org/bot{token}/sendMessage",
-                    json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-                    timeout=2
+                    json={"chat_id": str(chat_id), "text": text, "parse_mode": "HTML"},
+                    timeout=3
                 )
         except Exception:
             pass
 
         return notif
+
+    @staticmethod
+    def send_telegram_direct_message(chat_id: str, text: str) -> bool:
+        try:
+            token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() or getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+            if not token or not chat_id:
+                return False
+            resp = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": str(chat_id), "text": text, "parse_mode": "HTML"},
+                timeout=4
+            )
+            return resp.ok
+        except Exception:
+            return False
+
+    @staticmethod
+    def notify_admins_telegram(text: str) -> None:
+        try:
+            token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() or getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+            admin_ids = getattr(settings, 'TELEGRAM_ADMIN_IDS', [])
+            if not token or not admin_ids:
+                return
+            for admin_id in admin_ids:
+                if str(admin_id).strip():
+                    requests.post(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        json={"chat_id": str(admin_id).strip(), "text": text, "parse_mode": "HTML"},
+                        timeout=4
+                    )
+        except Exception:
+            pass
 
 
 

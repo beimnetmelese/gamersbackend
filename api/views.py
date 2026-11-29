@@ -668,6 +668,123 @@ class WalletViewSet(viewsets.ModelViewSet):
             'withdrawals': withdrawals
         })
 
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def manual_credit(self, request):
+        """
+        Admin manual wallet top-up by Telegram ID or Username.
+        Idempotently verifies transaction_id so it cannot be reused.
+        """
+        if not is_user_admin(request.user):
+            return Response({'error': 'Unauthorized. Admin privileges required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        telegram_id = request.data.get('telegram_id') or request.data.get('telegramId')
+        bank = (request.data.get('bank') or request.data.get('payment_method') or 'CBE').strip().upper()
+        transaction_id = request.data.get('transaction_id') or request.data.get('transactionId')
+        raw_amount = request.data.get('amount')
+        admin_note = (request.data.get('admin_note') or request.data.get('adminNote') or request.data.get('note') or '').strip()
+
+        if not telegram_id:
+            return Response({'error': 'Telegram ID or Username is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not transaction_id:
+            return Response({'error': 'Transaction reference ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            amount = Decimal(str(raw_amount).strip())
+            if amount <= 0:
+                return Response({'error': 'Amount must be greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return Response({'error': 'Invalid deposit amount specified.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        clean_tx = str(transaction_id).strip().upper()
+
+        # Strict idempotency and anti-fraud: transaction ID cannot be reused across payment submissions or ledger
+        if PaymentSubmission.objects.filter(transaction_id__iexact=clean_tx).exists():
+            return Response({
+                'error': f"Transaction ID '{clean_tx}' has already been processed and credited previously."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if WalletTransaction.objects.filter(reference_id__iexact=clean_tx).exists():
+            return Response({
+                'error': f"Transaction reference '{clean_tx}' is already registered in wallet ledger."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Look up user by telegram_id, telegram_username, or Django username
+        raw_tg = str(telegram_id).strip()
+        clean_user = raw_tg.lstrip('@')
+        target_profile = (
+            UserProfile.objects.filter(telegram_id=raw_tg).first() or
+            UserProfile.objects.filter(telegram_username__iexact=clean_user).first() or
+            UserProfile.objects.filter(user__username__iexact=clean_user).first() or
+            UserProfile.objects.filter(user__username__iexact=raw_tg).first()
+        )
+
+        if not target_profile or not target_profile.user:
+            return Response({
+                'error': f"No user found matching Telegram ID or Username '{raw_tg}'. Ensure user has logged in or started the bot."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        target_user = target_profile.user
+
+        with transaction.atomic():
+            wallet = WalletService.get_or_create_wallet(target_user)
+            wallet.balance += amount
+            wallet.save()
+
+            payment = PaymentSubmission.objects.create(
+                user=target_user,
+                payment_method=bank,
+                amount=amount,
+                transaction_id=clean_tx,
+                status='APPROVED',
+                admin_notes=f"Admin Manual Credit by @{request.user.username}. {admin_note}".strip(),
+                approved_at=timezone.now()
+            )
+
+            tx = WalletTransaction.objects.create(
+                wallet=wallet,
+                transaction_type='DEPOSIT',
+                direction='CREDIT',
+                status='COMPLETED',
+                amount=amount,
+                reference_id=clean_tx,
+                note=f"Manual Credit ({bank}): {clean_tx}. {admin_note}".strip(),
+            )
+
+            AuditLog.objects.create(
+                user=request.user,
+                action='ADMIN_MANUAL_WALLET_CREDIT',
+                details={
+                    'target_user_id': target_user.id,
+                    'target_username': target_user.username,
+                    'target_telegram_id': target_profile.telegram_id,
+                    'bank': bank,
+                    'transaction_id': clean_tx,
+                    'amount': float(amount),
+                    'admin_note': admin_note,
+                    'new_balance': float(wallet.balance)
+                }
+            )
+
+            NotificationService.send_notification(
+                target_user,
+                title="Deposit Approved (Manual Credit)",
+                message=f"Your wallet has been credited with {amount:,.2f} ETB via {bank} (Tx: {clean_tx}). Current Balance: {wallet.balance:,.2f} ETB.",
+                event_type='PAYMENT'
+            )
+
+        return Response({
+            'success': True,
+            'message': f"Successfully credited {amount:,.2f} ETB to @{target_user.username} (TG: {target_profile.telegram_id or target_profile.telegram_username or 'N/A'}).",
+            'user': {
+                'id': target_user.id,
+                'username': target_user.username,
+                'telegram_id': target_profile.telegram_id,
+                'telegram_username': target_profile.telegram_username,
+            },
+            'new_balance': float(wallet.balance),
+            'transaction_id': clean_tx
+        }, status=status.HTTP_200_OK)
+
 
 def clean_decimal_amount(val):
     if val is None:
