@@ -708,18 +708,22 @@ class WalletViewSet(viewsets.ModelViewSet):
         except Exception:
             return Response({'error': 'Invalid deposit amount specified.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        clean_tx = str(transaction_id).strip().upper()
+        clean_tx = str(transaction_id).strip()
 
-        # Strict idempotency and anti-fraud: transaction ID cannot be reused across payment submissions or ledger
-        if PaymentSubmission.objects.filter(transaction_id__iexact=clean_tx).exists():
+        # Strict idempotency and anti-fraud: only previously APPROVED or COMPLETED deposits cannot be credited again.
+        # If a previous automated attempt was REJECTED or FAILED, allow manual admin credit.
+        if PaymentSubmission.objects.filter(transaction_id__iexact=clean_tx, status='APPROVED').exists():
             return Response({
-                'error': f"Transaction ID '{clean_tx}' has already been processed and credited previously."
+                'error': f"Transaction ID '{clean_tx}' has already been verified and credited previously."
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        if WalletTransaction.objects.filter(reference_id__iexact=clean_tx).exists():
+        if WalletTransaction.objects.filter(reference_id__iexact=clean_tx, status='COMPLETED').exists():
             return Response({
-                'error': f"Transaction reference '{clean_tx}' is already registered in wallet ledger."
+                'error': f"Transaction reference '{clean_tx}' is already registered and credited in wallet ledger."
             }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Clean up any previous failed submission with this transaction_id so unique constraint isn't violated
+        PaymentSubmission.objects.filter(transaction_id__iexact=clean_tx, status__in=['REJECTED', 'FAILED']).delete()
 
         # Look up user by telegram_id, telegram_username, or Django username
         raw_tg = str(telegram_id).strip()

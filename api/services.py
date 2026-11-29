@@ -150,9 +150,25 @@ class PaymentService:
         proof_image=None,
         bank: Optional[str] = None
     ) -> Tuple[bool, str, Optional[PaymentSubmission], Dict[str, Any]]:
-        transaction_id = str(transaction_id).strip()
-        if PaymentSubmission.objects.filter(transaction_id__iexact=transaction_id).exists():
-            return False, f"Transaction ID '{transaction_id}' has already been submitted.", None, {}
+        from .scraper import extract_reference_from_input
+        bank_code = (bank or '').lower()
+        if not bank_code:
+            method_lower = str(payment_method).lower()
+            if 'telebirr' in method_lower:
+                bank_code = 'telebirr'
+            else:
+                bank_code = 'cbe'
+
+        # Extract clean reference ID from URL or input
+        cleaned_ref = extract_reference_from_input(transaction_id, bank_code)
+        transaction_id = cleaned_ref or str(transaction_id).strip()
+
+        # If already APPROVED, do not allow re-submission
+        if PaymentSubmission.objects.filter(transaction_id__iexact=transaction_id, status='APPROVED').exists():
+            return False, f"Transaction ID '{transaction_id}' has already been verified and credited.", None, {}
+
+        # If previously REJECTED or FAILED, remove the old rejected submission so user can re-try
+        PaymentSubmission.objects.filter(transaction_id__iexact=transaction_id, status__in=['REJECTED', 'FAILED']).delete()
 
         if amount <= Decimal('0.00'):
             return False, "Deposit amount must be greater than 0.", None, {}

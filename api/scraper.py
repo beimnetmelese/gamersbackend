@@ -19,6 +19,46 @@ TELEBIRR_BASE_DOMAIN = "transactioninfo.ethiotelecom.et"
 TELEBIRR_BASE_URL = f"https://{TELEBIRR_BASE_DOMAIN}"
 
 
+def extract_reference_from_input(input_str: str, bank: str = 'cbe') -> str:
+    """
+    Extract clean reference ID or path token from user input.
+    Accepts full URL or bare ID:
+      - https://mbreciept.cbe.com.et/v2-hfHCxOariKerRxDNGmX6 -> v2-hfHCxOariKerRxDNGmX6
+      - https://transactioninfo.ethiotelecom.et/receipt/DKR0PJFRLI -> DKR0PJFRLI
+      - or bare codes like FT24098192, DKR0PJFRLI, etc.
+    """
+    if not input_str:
+        return ''
+    cleaned = str(input_str).strip()
+    
+    # Remove trailing slashes and query strings
+    cleaned = cleaned.split('?')[0].split('#')[0].rstrip('/')
+    
+    # Handle CBE URL
+    if 'mbreciept.cbe.com.et' in cleaned:
+        parts = cleaned.split('mbreciept.cbe.com.et/')
+        if len(parts) > 1 and parts[1]:
+            return parts[1].strip()
+            
+    # Handle Telebirr URL
+    if 'transactioninfo.ethiotelecom.et' in cleaned:
+        parts = cleaned.split('receipt/')
+        if len(parts) > 1 and parts[1]:
+            return parts[1].strip()
+        # Fallback if no /receipt/ in url
+        parts = cleaned.split('transactioninfo.ethiotelecom.et/')
+        if len(parts) > 1 and parts[1]:
+            return parts[1].strip()
+
+    # If it is any URL, extract the last path segment
+    if cleaned.startswith('http://') or cleaned.startswith('https://'):
+        last_seg = cleaned.split('/')[-1]
+        if last_seg:
+            return last_seg.strip()
+
+    return cleaned
+
+
 class CBEBaseException(Exception):
     """Base exception for payment verification scraper errors."""
     pass
@@ -89,11 +129,11 @@ class CBEReceiptScraper:
 
     def build_url(self, reference_id: str) -> str:
         """Construct target receipt URL."""
-        clean_ref = reference_id.strip()
+        clean_ref = extract_reference_from_input(reference_id, 'cbe')
         return f"{CBE_BASE_URL}/{clean_ref}"
 
     def scrape(self, reference_id: str) -> dict:
-        clean_ref = reference_id.strip()
+        clean_ref = extract_reference_from_input(reference_id, 'cbe')
 
         # Strategy 1: Direct CBE Public JSON REST API
         try:
@@ -393,11 +433,12 @@ class TelebirrReceiptScraper:
         self.timeout = timeout
 
     def build_url(self, reference_id: str) -> str:
-        clean_ref = reference_id.strip()
+        clean_ref = extract_reference_from_input(reference_id, 'telebirr')
         return f"{TELEBIRR_BASE_URL}/receipt/{clean_ref}"
 
     def scrape(self, reference_id: str) -> dict:
-        target_url = self.build_url(reference_id)
+        clean_ref = extract_reference_from_input(reference_id, 'telebirr')
+        target_url = self.build_url(clean_ref)
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
